@@ -1,488 +1,691 @@
+import streamlit as st
+import streamlit.components.v1 as components
+import folium
+from streamlit_folium import st_folium
+from folium.plugins import Draw
 from pathlib import Path
 import json
 import math
+import base64
+import mimetypes
 
-import streamlit as st
-import folium
-from folium.plugins import Draw, Fullscreen
-from streamlit_folium import st_folium
-
-
-# ============================================================
+# =====================================================
 # MON101 GALAXY PARCEL
-# วัดพื้นที่ + วาดเส้นอ้างอิง + เปรียบเทียบรูปทรง
-# ไม่ต้องใช้ API Key
-# ============================================================
+# =====================================================
 
 APP_DIR = Path(__file__).resolve().parent
-LOGO_PATH = APP_DIR / "logo1.jpg"
+LOGO = APP_DIR / "logo1.jpg"
 
 st.set_page_config(
     page_title="MON101 GALAXY PARCEL",
-    page_icon="🛰️",
-    layout="wide",
-    initial_sidebar_state="expanded",
+    page_icon="🌌",
+    layout="wide"
 )
 
-# -------------------- THEME --------------------
-st.markdown(
+# =====================================================
+# STYLE
+# =====================================================
+
+st.markdown("""
+<style>
+.stApp {
+    background: #050b19;
+    color: #eaf7ff;
+}
+[data-testid="stHeader"] {
+    background: transparent;
+}
+[data-testid="stSidebar"] {
+    background: #08152b;
+    border-right: 1px solid #087dba;
+}
+.block-container {
+    padding-top: 0.5rem;
+    padding-bottom: 1rem;
+    max-width: 100%;
+}
+h1,h2,h3 {
+    color: #55eaff !important;
+    text-shadow: 0 0 10px #007cff;
+}
+.stButton button {
+    background: linear-gradient(135deg,#092d58,#101b42);
+    color: white;
+    border: 1px solid #00dfff;
+    border-radius: 10px;
+    font-weight: bold;
+}
+.stButton button:hover {
+    border-color: white;
+    box-shadow: 0 0 12px #00dfff;
+}
+[data-testid="stMetric"] {
+    background: #0b1930;
+    border: 1px solid #15527e;
+    border-radius: 12px;
+    padding: 10px;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# =====================================================
+# SESSION STATE
+# =====================================================
+
+defaults = {
+    "my_points": [],
+    "my_area": 0.0,
+    "parcel_geojson": None,
+    "show_my_shape": True,
+    "map_center": [13.7563, 100.5018],
+    "map_zoom": 17,
+    "last_drawing": None
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+# =====================================================
+# HEADER
+# =====================================================
+
+if LOGO.exists():
+    logo_data = base64.b64encode(
+        LOGO.read_bytes()
+    ).decode()
+
+    logo_html = f"""
+    <img src="data:image/jpeg;base64,{logo_data}"
+    style="width:75px;height:75px;object-fit:contain;
+    border-radius:50%;border:2px solid #00eaff;
+    box-shadow:0 0 18px #00bfff;">
     """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&display=swap');
-    html, body, [class*="css"] { font-family: 'Kanit', sans-serif; }
-    .stApp {
-        background:
-          radial-gradient(circle at 15% 5%, rgba(0,190,255,.13), transparent 28%),
-          radial-gradient(circle at 90% 15%, rgba(130,55,255,.12), transparent 30%),
-          linear-gradient(145deg, #07111e 0%, #0b1728 55%, #10152a 100%);
-        color: #eaf5ff;
-    }
-    [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #081321, #101b30);
-        border-right: 1px solid rgba(0,220,255,.25);
-    }
-    h1, h2, h3 { color: #e9f8ff !important; }
-    .hero {
-        padding: 16px 20px; border: 1px solid rgba(0,220,255,.35);
-        border-radius: 18px; margin-bottom: 14px;
-        background: linear-gradient(110deg, rgba(0,180,255,.13), rgba(125,65,255,.12));
-        box-shadow: 0 0 22px rgba(0,180,255,.08);
-    }
-    .hint {
-        padding: 12px 15px; border-radius: 12px;
-        background: rgba(0,170,220,.09);
-        border: 1px solid rgba(0,210,255,.25);
-        color: #d7efff; margin: 8px 0 14px 0;
-    }
-    .metricbox {
-        background: rgba(9,25,44,.88); border: 1px solid rgba(0,200,255,.25);
-        border-radius: 14px; padding: 12px 14px; text-align: center;
-    }
-    .metricnum { font-size: 1.45rem; font-weight: 700; color: #48ddff; }
-    .metriclabel { color: #a9c5dc; font-size: .88rem; }
-    div.stButton > button {
-        border-radius: 10px; border: 1px solid #22cfff;
-        background: linear-gradient(100deg, #087eae, #4a3ca5);
-        color: white; font-weight: 600;
-    }
-    div.stButton > button:hover { border-color: #fff; color: white; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+else:
+    logo_html = "<div style='font-size:55px'>🌌</div>"
 
-# -------------------- SESSION DATA --------------------
-if "measured_features" not in st.session_state:
-    st.session_state.measured_features = []
-if "reference_features" not in st.session_state:
-    st.session_state.reference_features = []
+st.markdown(f"""
+<div style="
+display:flex;align-items:center;gap:15px;
+padding:12px;background:linear-gradient(90deg,#06152d,#102a50,#071020);
+border:1px solid #12649b;border-radius:15px;margin-bottom:12px;">
+{logo_html}
+<div>
+<div style="font-size:25px;font-weight:900;color:#65f5ff;
+letter-spacing:2px;">MON101 GALAXY PARCEL</div>
+<div style="color:#b4dfff;font-size:12px;">
+SATELLITE • LAND MEASUREMENT • PARCEL SYSTEM
+</div>
+</div>
+</div>
+""", unsafe_allow_html=True)
 
-DEFAULT_LAT = 13.7563
-DEFAULT_LON = 100.5018
+# =====================================================
+# AREA CALCULATION
+# =====================================================
 
-
-# -------------------- GEOMETRY HELPERS --------------------
-def normalize_features(value):
-    """รับข้อมูลจาก streamlit-folium แล้วแปลงเป็นรายการ GeoJSON Feature"""
-    if value is None:
-        return None
-    if isinstance(value, dict):
-        if value.get("type") == "FeatureCollection":
-            return value.get("features", [])
-        if value.get("type") == "Feature":
-            return [value]
-        return None
-    if isinstance(value, list):
-        return [x for x in value if isinstance(x, dict) and x.get("type") == "Feature"]
-    return None
-
-
-def coords_from_geometry(geometry):
-    if not isinstance(geometry, dict):
-        return []
-    gtype = geometry.get("type")
-    coords = geometry.get("coordinates", [])
-    if gtype == "Polygon":
-        return coords[0] if coords else []
-    if gtype == "MultiPolygon":
-        return coords[0][0] if coords and coords[0] else []
-    return []
-
-
-def ring_area_m2(ring):
-    """คำนวณพื้นที่วงแหวนโดยประมาณบนทรงกลม (หน่วยตารางเมตร)"""
-    if not ring or len(ring) < 3:
+def calculate_area(points):
+    if len(points) < 3:
         return 0.0
-    radius = 6378137.0
-    total = 0.0
-    for i in range(len(ring)):
-        lon1, lat1 = ring[i][0], ring[i][1]
-        lon2, lat2 = ring[(i + 1) % len(ring)][0], ring[(i + 1) % len(ring)][1]
-        total += math.radians(lon2 - lon1) * (
-            2 + math.sin(math.radians(lat1)) + math.sin(math.radians(lat2))
+
+    radius = 6378137
+    total = 0
+
+    for i in range(len(points)):
+        lat1, lon1 = points[i]
+        lat2, lon2 = points[(i + 1) % len(points)]
+
+        lat1 = math.radians(lat1)
+        lat2 = math.radians(lat2)
+        lon1 = math.radians(lon1)
+        lon2 = math.radians(lon2)
+
+        total += (lon2 - lon1) * (
+            2 + math.sin(lat1) + math.sin(lat2)
         )
-    return abs(total * radius * radius / 2.0)
+
+    return abs(total * radius * radius / 2)
 
 
-def feature_area_m2(feature):
-    geom = feature.get("geometry", {})
-    gtype = geom.get("type")
-    coords = geom.get("coordinates", [])
-    if gtype == "Polygon":
-        if not coords:
-            return 0.0
-        area = ring_area_m2(coords[0])
-        for hole in coords[1:]:
-            area -= ring_area_m2(hole)
-        return max(0.0, area)
-    if gtype == "MultiPolygon":
-        total = 0.0
-        for polygon in coords:
-            if polygon:
-                total += ring_area_m2(polygon[0])
-                for hole in polygon[1:]:
-                    total -= ring_area_m2(hole)
-        return max(0.0, total)
-    return 0.0
+def area_text(sqm):
+    rai = int(sqm // 1600)
+    ngan = int((sqm % 1600) // 400)
+    wah = (sqm % 400) / 4
+
+    return f"{rai} ไร่ {ngan} งาน {wah:.2f} ตารางวา"
 
 
-def meters_to_rai(area):
-    rai = int(area // 1600)
-    remaining = area - rai * 1600
-    ngan = int(remaining // 400)
-    wah = (remaining - ngan * 400) / 4
-    return rai, ngan, wah
+# =====================================================
+# MAP BASE
+# =====================================================
 
+def make_map(center=None, zoom=None):
 
-def format_area(area):
-    rai, ngan, wah = meters_to_rai(area)
-    return f"{rai} ไร่ {ngan} งาน {wah:.1f} ตร.วา"
+    center = center or st.session_state.map_center
+    zoom = zoom or st.session_state.map_zoom
 
-
-def haversine_m(a, b):
-    lon1, lat1 = a[0], a[1]
-    lon2, lat2 = b[0], b[1]
-    r = 6371000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lon2 - lon1)
-    x = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(min(1.0, math.sqrt(x)))
-
-
-def feature_perimeter_m(feature):
-    ring = coords_from_geometry(feature.get("geometry", {}))
-    if len(ring) < 2:
-        return 0.0
-    return sum(haversine_m(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring)))
-
-
-def total_area(features):
-    return sum(feature_area_m2(f) for f in features)
-
-
-def map_center(features):
-    points = []
-    for feature in features:
-        geom = feature.get("geometry", {})
-        gtype = geom.get("type")
-        coords = geom.get("coordinates", [])
-        if gtype == "Polygon" and coords:
-            points.extend(coords[0])
-        elif gtype == "MultiPolygon":
-            for poly in coords:
-                if poly:
-                    points.extend(poly[0])
-    if points:
-        return (
-            sum(p[1] for p in points) / len(points),
-            sum(p[0] for p in points) / len(points),
-        )
-    return DEFAULT_LAT, DEFAULT_LON
-
-
-def feature_collection(features):
-    return {"type": "FeatureCollection", "features": features}
-
-
-def add_feature_layer(map_obj, features, color, fill_color, name):
-    if not features:
-        return
-    fg = folium.FeatureGroup(name=name, show=True)
-    folium.GeoJson(
-        feature_collection(features),
-        name=name,
-        style_function=lambda _x: {
-            "color": color,
-            "weight": 3,
-            "opacity": 1,
-            "fillColor": fill_color,
-            "fillOpacity": 0.13,
-        },
-        highlight_function=lambda _x: {"weight": 5, "color": "#ffffff"},
-    ).add_to(fg)
-    fg.add_to(map_obj)
-
-
-def make_map(center, zoom=18, measured=None, reference=None, draw_mode="measure"):
     m = folium.Map(
         location=center,
         zoom_start=zoom,
         tiles=None,
-        control_scale=True,
-        prefer_canvas=True,
+        control_scale=True
     )
+
     folium.TileLayer(
-        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        attr="Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community",
-        name="ภาพดาวเทียม",
-        overlay=False,
-        control=True,
+        tiles=(
+            "https://server.arcgisonline.com/"
+            "ArcGIS/rest/services/World_Imagery/"
+            "MapServer/tile/{z}/{y}/{x}"
+        ),
+        attr="Tiles © Esri",
+        name="Satellite",
+        overlay=False
     ).add_to(m)
+
     folium.TileLayer(
         "OpenStreetMap",
         name="แผนที่ถนน",
-        overlay=False,
-        control=True,
+        overlay=False
     ).add_to(m)
 
-    if measured:
-        add_feature_layer(m, measured, "#00eaff", "#00bfff", "พื้นที่ที่วัดเอง")
-    if reference:
-        add_feature_layer(m, reference, "#ff3030", "#ff3030", "เส้นอ้างอิงสีแดง")
-
-    if draw_mode == "measure":
-        Draw(
-            export=False,
-            position="topleft",
-            draw_options={
-                "polyline": False,
-                "polygon": {
-                    "allowIntersection": False,
-                    "showArea": True,
-                    "shapeOptions": {"color": "#00eaff", "weight": 3, "fillColor": "#00bfff"},
-                },
-                "rectangle": False,
-                "circle": False,
-                "circlemarker": False,
-                "marker": False,
-            },
-            edit_options={"edit": True, "remove": True},
-        ).add_to(m)
-    elif draw_mode == "reference":
-        Draw(
-            export=False,
-            position="topleft",
-            draw_options={
-                "polyline": {"shapeOptions": {"color": "#ff3030", "weight": 4}},
-                "polygon": {
-                    "allowIntersection": False,
-                    "showArea": True,
-                    "shapeOptions": {"color": "#ff3030", "weight": 3, "fillColor": "#ff3030"},
-                },
-                "rectangle": False,
-                "circle": False,
-                "circlemarker": False,
-                "marker": False,
-            },
-            edit_options={"edit": True, "remove": True},
-        ).add_to(m)
-    Fullscreen(position="topright").add_to(m)
-    folium.LayerControl(collapsed=True).add_to(m)
     return m
 
 
-def capture_map(map_key, features_key, center, draw_mode, measured=None, reference=None):
-    fmap = make_map(
-        center=center,
-        measured=measured,
-        reference=reference,
-        draw_mode=draw_mode,
-    )
-    result = st_folium(
-        fmap,
-        height=610,
-        use_container_width=True,
-        returned_objects=["all_drawings"],
-        key=map_key,
-    )
-    incoming = normalize_features(result.get("all_drawings") if result else None)
-    # streamlit-folium returns None before map interaction; do not overwrite saved geometry.
-    if incoming:
-        st.session_state[features_key] = incoming
+# =====================================================
+# DRAW MY AREA
+# =====================================================
+
+def draw_my_area(m):
+
+    points = st.session_state.my_points
+
+    if len(points) >= 3:
+
+        folium.Polygon(
+            locations=points,
+            color="#00dfff",
+            weight=4,
+            fill=True,
+            fill_color="#008cff",
+            fill_opacity=0.20,
+            tooltip="พื้นที่ที่เราวัดเอง"
+        ).add_to(m)
+
+    for i, point in enumerate(points):
+
+        folium.Marker(
+            point,
+            tooltip=f"หมุด {i+1}",
+            icon=folium.Icon(
+                color="blue",
+                icon="map-marker"
+            )
+        ).add_to(m)
 
 
-def show_download(features, filename):
-    if features:
-        data = json.dumps(feature_collection(features), ensure_ascii=False, indent=2)
-        st.download_button(
-            "⬇️ ดาวน์โหลดข้อมูลสำรอง GeoJSON",
-            data=data.encode("utf-8"),
-            file_name=filename,
-            mime="application/geo+json",
-            use_container_width=True,
-        )
+# =====================================================
+# DRAW RED PARCEL BOUNDARIES
+# =====================================================
+
+def draw_red_parcels(m):
+
+    geo = st.session_state.parcel_geojson
+
+    if geo:
+
+        folium.GeoJson(
+            geo,
+            name="แนวเขตแปลงที่ดิน",
+            style_function=lambda feature: {
+                "color": "#ff2020",
+                "weight": 2,
+                "fillColor": "#ff2020",
+                "fillOpacity": 0.04
+            },
+            tooltip=folium.GeoJsonTooltip(
+                fields=[],
+                aliases=[]
+            ) if False else None
+        ).add_to(m)
+
+    folium.LayerControl().add_to(m)
 
 
-def show_area_summary(features):
-    area = total_area(features)
-    perimeter = sum(feature_perimeter_m(f) for f in features)
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown(
-            f'<div class="metricbox"><div class="metricnum">{len(features)}</div><div class="metriclabel">รูปแปลงที่บันทึก</div></div>',
-            unsafe_allow_html=True,
-        )
-    with c2:
-        st.markdown(
-            f'<div class="metricbox"><div class="metricnum">{format_area(area)}</div><div class="metriclabel">พื้นที่รวมโดยประมาณ</div></div>',
-            unsafe_allow_html=True,
-        )
-    with c3:
-        st.markdown(
-            f'<div class="metricbox"><div class="metricnum">{perimeter:,.1f} ม.</div><div class="metriclabel">ความยาวรอบรูปโดยประมาณ</div></div>',
-            unsafe_allow_html=True,
-        )
+# =====================================================
+# SIDEBAR
+# =====================================================
 
+st.sidebar.markdown("## 🌌 GALAXY MENU")
 
-# -------------------- HEADER --------------------
-with st.sidebar:
-    if LOGO_PATH.exists():
-        st.image(str(LOGO_PATH), use_container_width=True)
-    st.markdown("## 🛰️ MON101")
-    st.caption("GALAXY PARCEL • LAND SHAPE TOOL")
-    page = st.radio(
-        "เลือกหน้าทำงาน",
-        ["📐 วัดพื้นที่", "🔴 เส้นแดงอ้างอิง", "🧭 เปรียบเทียบรูปทรง"],
-        label_visibility="collapsed",
-    )
-    st.divider()
-    st.markdown("### 📍 จุดเริ่มต้นแผนที่")
-    start_lat = st.number_input("ละติจูด", value=DEFAULT_LAT, format="%.6f")
-    start_lon = st.number_input("ลองจิจูด", value=DEFAULT_LON, format="%.6f")
-    st.caption("แผนที่จะเปิดบริเวณกรุงเทพฯ เป็นค่าเริ่มต้น สามารถเลื่อนและซูมไปยังที่ดินของคุณได้")
-
-
-st.markdown(
-    """
-    <div class="hero">
-      <h1 style="margin:0;">🛰️ MON101 GALAXY PARCEL</h1>
-      <div style="color:#9edfff;">SATELLITE • PARCEL MEASUREMENT • SHAPE COMPARISON</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
+page = st.sidebar.radio(
+    "เลือกหน้าการทำงาน",
+    [
+        "🏠 หน้าหลัก",
+        "🔵 วัดพื้นที่ของเรา",
+        "🔴 แผนที่แนวเขตที่ดิน",
+        "⚖️ เปรียบเทียบรูปทรง",
+        "🎵 เครื่องเล่นเพลง",
+        "💰 คำนวณค่าบริการ",
+        "📖 คู่มือ"
+    ]
 )
 
-center_default = (float(start_lat), float(start_lon))
+# =====================================================
+# HOME
+# =====================================================
 
-# -------------------- PAGE 1: MEASURE --------------------
-if page == "📐 วัดพื้นที่":
-    st.subheader("📐 วัดขอบเขตแปลงของคุณ")
-    st.markdown(
-        '<div class="hint">วิธีใช้: ซูมไปยังที่ดิน → กดเครื่องมือรูปหลายเหลี่ยมบนแผนที่ → แตะตามมุมแปลงทีละจุด → ดับเบิลแตะจุดสุดท้ายเพื่อปิดรูปแปลง</div>',
-        unsafe_allow_html=True,
-    )
-    capture_map(
-        "measure_map",
-        "measured_features",
-        map_center(st.session_state.measured_features) if st.session_state.measured_features else center_default,
-        "measure",
-        measured=st.session_state.measured_features,
-    )
-    show_area_summary(st.session_state.measured_features)
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        show_download(st.session_state.measured_features, "mon101_measured_parcels.geojson")
-    with col2:
-        if st.button("🗑️ ล้างพื้นที่ที่วัดทั้งหมด", use_container_width=True):
-            st.session_state.measured_features = []
-            st.rerun()
-    st.caption("พื้นที่คำนวณจากพิกัดบนแผนที่ เป็นค่าประมาณสำหรับใช้อ้างอิง ไม่ใช่ผลรังวัดทางกฎหมาย")
+if page == "🏠 หน้าหลัก":
 
+    st.title("🌌 MON101 GALAXY PARCEL")
 
-# -------------------- PAGE 2: RED REFERENCE --------------------
-elif page == "🔴 เส้นแดงอ้างอิง":
-    st.subheader("🔴 วาดแนวแบ่งแปลงอ้างอิง")
-    st.markdown(
-        """
-        <div class="hint">
-        หน้านี้ใช้วาดเส้นสีแดงตามแนวคันนา ถนน ร่องสวน หรือขอบแปลงที่มองเห็นบนภาพดาวเทียม
-        โดยแยกจากหน้าวัดพื้นที่ เพื่อไม่ให้เส้นอ้างอิงปะปนกับรูปแปลงของคุณ
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.warning(
-        "ข้อจำกัด: แอปเวอร์ชันนี้ยังไม่สามารถรู้แนวแบ่งที่ดินจากภาพดาวเทียมโดยอัตโนมัติ "
-        "คุณต้องลากเส้นแดงตามร่องรอยที่มองเห็นเอง เส้นนี้เป็นเพียงแนวอ้างอิง ไม่ใช่แนวเขตโฉนด"
-    )
-    capture_map(
-        "reference_map",
-        "reference_features",
-        map_center(st.session_state.reference_features) if st.session_state.reference_features else center_default,
-        "reference",
-        reference=st.session_state.reference_features,
-    )
-    st.markdown(f"**จำนวนแนว/รูปอ้างอิงที่วาดไว้:** {len(st.session_state.reference_features)}")
-    col1, col2 = st.columns(2)
-    with col1:
-        show_download(st.session_state.reference_features, "mon101_red_reference.geojson")
-    with col2:
-        if st.button("🗑️ ล้างเส้นแดงทั้งหมด", use_container_width=True):
-            st.session_state.reference_features = []
-            st.rerun()
+    st.markdown("""
+    ### ระบบวัดพื้นที่และเปรียบเทียบรูปแปลง
 
+    🔵 วัดพื้นที่ของเรา
 
-# -------------------- PAGE 3: COMPARE --------------------
-else:
-    st.subheader("🧭 เปรียบเทียบรูปทรงแปลง")
-    st.markdown(
-        '<div class="hint">สีฟ้า = ขอบเขตที่คุณวัดเอง • สีแดง = แนวอ้างอิงที่คุณวาดไว้ เลื่อนและซูมดูว่ารูปทรงทั้งสองใกล้เคียงกันหรือไม่</div>',
-        unsafe_allow_html=True,
-    )
-    measured = st.session_state.measured_features
-    reference = st.session_state.reference_features
-    if not measured:
-        st.info("ยังไม่มีพื้นที่ที่วัดไว้ กรุณาไปวาดในหน้า 📐 วัดพื้นที่ ก่อนครับ")
-    if not reference:
-        st.info("ยังไม่มีเส้นแดงอ้างอิง กรุณาไปวาดในหน้า 🔴 เส้นแดงอ้างอิง ก่อนครับ")
+    🔴 ดูเส้นแบ่งแปลงที่ดิน
 
-    combined = measured + reference
-    center = map_center(combined) if combined else center_default
-    compare_map = make_map(
-        center=center,
-        measured=measured,
-        reference=reference,
-        draw_mode="none",
-    )
-    st_folium(
-        compare_map,
-        height=650,
-        use_container_width=True,
-        returned_objects=[],
-        key="compare_map",
-    )
+    ⚖️ เปรียบเทียบรูปทรงระหว่างพื้นที่ที่วัดกับข้อมูลแนวเขต
+    """)
 
     c1, c2, c3 = st.columns(3)
-    with c1:
-        st.metric("พื้นที่วัดเอง", format_area(total_area(measured)))
-    with c2:
-        st.metric("พื้นที่รูปอ้างอิง", format_area(total_area(reference)))
-    with c3:
-        if measured and reference and total_area(reference) > 0:
-            diff = abs(total_area(measured) - total_area(reference))
-            st.metric("ผลต่างพื้นที่", f"{diff:,.1f} ตร.ม.")
-        else:
-            st.metric("ผลต่างพื้นที่", "—")
 
-    st.caption(
-        "การเทียบพื้นที่เป็นเพียงตัวช่วยดูความใกล้เคียงของรูปทรงและขนาด "
-        "ไม่สามารถยืนยันกรรมสิทธิ์หรือแนวเขตตามกฎหมายได้"
+    c1.metric(
+        "หมุดที่วัดไว้",
+        len(st.session_state.my_points)
     )
 
+    c2.metric(
+        "พื้นที่ที่วัด",
+        f"{st.session_state.my_area:.2f} ตร.ม."
+    )
 
-st.divider()
-st.caption(
-    "MON101 GALAXY PARCEL • ใช้ภาพดาวเทียม Esri ผ่านอินเทอร์เน็ต • "
-    "ข้อมูลที่วาดเก็บใน session ของเบราว์เซอร์ขณะใช้งาน ควรดาวน์โหลด GeoJSON สำรองก่อนปิดหน้าแอป")
-    
+    c3.metric(
+        "ข้อมูลแนวเขต",
+        "พร้อมใช้งาน" if st.session_state.parcel_geojson
+        else "ยังไม่ได้นำเข้า"
+    )
+
+# =====================================================
+# PAGE 1: MEASUREMENT
+# =====================================================
+
+elif page == "🔵 วัดพื้นที่ของเรา":
+
+    st.title("🔵 วัดพื้นที่ของเรา")
+
+    st.caption(
+        "แตะบนแผนที่เพื่อวาดพื้นที่ และใช้เครื่องมือแก้ไขรูปทรง"
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button("↩ ล้างพื้นที่ที่วัด"):
+            st.session_state.my_points = []
+            st.session_state.my_area = 0
+            st.rerun()
+
+    with col2:
+        if st.button("💾 บันทึกพื้นที่"):
+            st.session_state.my_area = calculate_area(
+                st.session_state.my_points
+            )
+            st.success("บันทึกพื้นที่ในเซสชันนี้แล้ว")
+
+    with col3:
+        st.metric(
+            "พื้นที่",
+            area_text(
+                calculate_area(st.session_state.my_points)
+            )
+        )
+
+    m = make_map()
+
+    # วาดรูปทรงเดิม
+    draw_my_area(m)
+
+    # เครื่องมือวาดและแก้ไข
+    Draw(
+        export=True,
+        draw_options={
+            "polyline": False,
+            "rectangle": False,
+            "circle": False,
+            "circlemarker": False,
+            "marker": True,
+            "polygon": True
+        },
+        edit_options={
+            "edit": True,
+            "remove": True
+        }
+    ).add_to(m)
+
+    result = st_folium(
+        m,
+        height=680,
+        use_container_width=True,
+        key="measurement_map",
+        returned_objects=[
+            "last_active_drawing",
+            "center",
+            "zoom"
+        ]
+    )
+
+    if result:
+
+        if result.get("center"):
+            st.session_state.map_center = [
+                result["center"]["lat"],
+                result["center"]["lng"]
+            ]
+
+        if result.get("zoom"):
+            st.session_state.map_zoom = result["zoom"]
+
+        drawing = result.get("last_active_drawing")
+
+        if drawing and drawing != st.session_state.last_drawing:
+
+            st.session_state.last_drawing = drawing
+
+            geometry = drawing.get("geometry", {})
+            coords = geometry.get("coordinates", [])
+
+            if geometry.get("type") == "Polygon" and coords:
+
+                # GeoJSON = [longitude, latitude]
+                ring = coords[0]
+
+                st.session_state.my_points = [
+                    [p[1], p[0]] for p in ring[:-1]
+                ]
+
+            elif geometry.get("type") == "Point" and coords:
+
+                st.session_state.my_points.append(
+                    [coords[1], coords[0]]
+                )
+
+            st.session_state.my_area = calculate_area(
+                st.session_state.my_points
+            )
+
+            st.rerun()
+
+    sqm = calculate_area(st.session_state.my_points)
+
+    st.session_state.my_area = sqm
+
+    st.success(
+        f"พื้นที่ปัจจุบัน: {area_text(sqm)}"
+    )
+
+    if len(st.session_state.my_points) >= 3:
+
+        export_data = {
+            "type": "Feature",
+            "properties": {
+                "name": "MON101 พื้นที่ที่วัดเอง",
+                "area_sqm": sqm
+            },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                    [p[1], p[0]]
+                    for p in st.session_state.my_points
+                ] + [[
+                    st.session_state.my_points[0][1],
+                    st.session_state.my_points[0][0]
+                ]]]
+            }
+        }
+
+        st.download_button(
+            "⬇ ดาวน์โหลดพื้นที่ของเรา (GeoJSON)",
+            data=json.dumps(
+                export_data,
+                ensure_ascii=False
+            ),
+            file_name="MON101_MY_PARCEL.geojson",
+            mime="application/geo+json"
+        )
+
+# =====================================================
+# PAGE 2: RED PARCEL MAP
+# =====================================================
+
+elif page == "🔴 แผนที่แนวเขตที่ดิน":
+
+    st.title("🔴 แผนที่แนวเขตที่ดิน")
+
+    st.info(
+        "หน้านี้แยกจากหน้าวัดพื้นที่ ใช้แสดงเส้นแนวเขตจากข้อมูลแปลงที่นำเข้า"
+    )
+
+    uploaded = st.file_uploader(
+        "นำเข้าข้อมูลแนวเขต GeoJSON",
+        type=["geojson", "json"],
+        key="parcel_upload"
+    )
+
+    if uploaded:
+
+        try:
+            geo = json.loads(
+                uploaded.getvalue().decode("utf-8")
+            )
+
+            if geo.get("type") not in [
+                "FeatureCollection",
+                "Feature"
+            ]:
+                st.error("รูปแบบ GeoJSON ไม่ถูกต้อง")
+            else:
+                st.session_state.parcel_geojson = geo
+                st.success("นำเข้าข้อมูลแนวเขตเรียบร้อย")
+
+        except Exception as e:
+            st.error(f"อ่านไฟล์ไม่สำเร็จ: {e}")
+
+    st.checkbox(
+        "แสดงพื้นที่ที่เราวัดไว้ทับบนแผนที่",
+        key="show_my_shape"
+    )
+
+    m = make_map()
+
+    draw_red_parcels(m)
+
+    if st.session_state.show_my_shape:
+        draw_my_area(m)
+
+    st_folium(
+        m,
+        height=680,
+        use_container_width=True,
+        key="boundary_map"
+    )
+
+    if not st.session_state.parcel_geojson:
+
+        st.warning(
+            "ยังไม่มีข้อมูลแนวเขตจริง จึงยังไม่แสดงเส้นสีแดง"
+        )
+
+        st.markdown(
+            "ข้อมูลแนวเขตต้องมาจากชุดข้อมูลที่ได้รับอนุญาต "
+            "หรือไฟล์ GeoJSON ที่มีแหล่งที่มาชัดเจน"
+        )
+
+# =====================================================
+# PAGE 3: COMPARE
+# =====================================================
+
+elif page == "⚖️ เปรียบเทียบรูปทรง":
+
+    st.title("⚖️ เปรียบเทียบรูปทรง")
+
+    if not st.session_state.parcel_geojson:
+
+        st.warning(
+            "กรุณานำเข้าข้อมูลแนวเขตในหน้าแผนที่แนวเขตก่อน"
+        )
+
+    elif len(st.session_state.my_points) < 3:
+
+        st.warning(
+            "กรุณาวาดพื้นที่อย่างน้อย 3 จุดในหน้าวัดพื้นที่ก่อน"
+        )
+
+    else:
+
+        m = make_map()
+
+        draw_red_parcels(m)
+        draw_my_area(m)
+
+        st_folium(
+            m,
+            height=680,
+            use_container_width=True,
+            key="compare_map"
+        )
+
+        st.success(
+            "สีแดง = ข้อมูลแนวเขตที่นำเข้า | สีน้ำเงิน = พื้นที่ที่เราวัด"
+        )
+
+        st.metric(
+            "พื้นที่ที่เราวัด",
+            area_text(
+                calculate_area(st.session_state.my_points)
+            )
+        )
+
+        st.caption(
+            "การเปรียบเทียบนี้เป็นการดูรูปทรงบนแผนที่ "
+            "ไม่ใช่การรับรองแนวเขตกรรมสิทธิ์"
+        )
+
+# =====================================================
+# MUSIC
+# =====================================================
+
+elif page == "🎵 เครื่องเล่นเพลง":
+
+    st.title("🎵 MON101 GALAXY MUSIC")
+
+    songs = sorted([
+        p for p in APP_DIR.iterdir()
+        if p.suffix.lower() in [
+            ".mp3", ".wav", ".ogg", ".m4a", ".aac"
+        ]
+    ])
+
+    if not songs:
+
+        st.warning(
+            "ไม่พบไฟล์เพลงในโฟลเดอร์เดียวกับ Ta_app.py"
+        )
+
+    else:
+
+        names = [p.name for p in songs]
+
+        selected = st.selectbox(
+            "เลือกเพลง",
+            names
+        )
+
+        song = songs[names.index(selected)]
+
+        st.audio(
+            str(song),
+            format="audio/mpeg"
+        )
+
+        st.markdown("### รายชื่อเพลง")
+
+        for i, p in enumerate(songs):
+            st.write(f"{i+1}. {p.name}")
+
+# =====================================================
+# SERVICE
+# =====================================================
+
+elif page == "💰 คำนวณค่าบริการ":
+
+    st.title("💰 คำนวณค่าบริการ")
+
+    rai = st.number_input(
+        "ไร่",
+        min_value=0,
+        step=1
+    )
+
+    ngan = st.number_input(
+        "งาน",
+        min_value=0,
+        max_value=3,
+        step=1
+    )
+
+    wah = st.number_input(
+        "ตารางวา",
+        min_value=0.0,
+        max_value=399.0
+    )
+
+    price = st.number_input(
+        "ราคาต่อไร่",
+        min_value=0.0,
+        value=250.0
+    )
+
+    total = rai + ngan / 4 + wah / 400
+
+    st.metric(
+        "พื้นที่รวม",
+        f"{total:.4f} ไร่"
+    )
+
+    st.metric(
+        "ค่าบริการ",
+        f"{total * price:,.2f} บาท"
+    )
+
+# =====================================================
+# GUIDE
+# =====================================================
+
+elif page == "📖 คู่มือ":
+
+    st.title("📖 คู่มือ MON101")
+
+    st.markdown("""
+    **1. วัดพื้นที่ของเรา**
+
+    เปิดหน้าวัดพื้นที่ แล้วใช้เครื่องมือวาดรูปหลายเหลี่ยม
+    เพื่อสร้างขอบเขตพื้นที่
+
+    **2. บันทึกพื้นที่**
+
+    ดาวน์โหลด GeoJSON เพื่อเก็บสำรองข้อมูล
+
+    **3. แผนที่แนวเขต**
+
+    นำเข้าไฟล์ GeoJSON ของแนวเขตที่ดิน
+
+    **4. เปรียบเทียบ**
+
+    เปิดหน้าเปรียบเทียบเพื่อดูเส้นแดงและเส้นน้ำเงินบนแผนที่เดียวกัน
+
+    **ข้อควรทราบ**
+
+    พื้นที่คำนวณจากแผนที่เป็นค่าประมาณ
+    ไม่ใช่เอกสารรับรองแนวเขตทางกฎหมาย
+    """)
