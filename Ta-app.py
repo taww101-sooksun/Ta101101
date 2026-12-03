@@ -7,6 +7,9 @@ MON101 GALAXY PARCEL
 from pathlib import Path
 import json
 import math
+import base64
+import mimetypes
+import streamlit.components.v1 as components
 import streamlit as st
 import folium
 from folium.plugins import Draw, LocateControl, Fullscreen
@@ -83,7 +86,7 @@ def extract_polygons(drawings):
     # เก็บ polygon ล่าสุด เพื่อให้การวัดหนึ่งครั้งมีขอบเขตหลักหนึ่งชุด
     return polys[-1]
 
-def build_map(center=(13.7563, 100.5018), zoom=17, mode="measure"):
+def build_map(center=(13.7563, 100.5018), zoom=17, mode="measure", fill_opacity=0.10):
     m = folium.Map(
         location=center, zoom_start=zoom, control_scale=True,
         tiles=None, prefer_canvas=True
@@ -122,7 +125,7 @@ def build_map(center=(13.7563, 100.5018), zoom=17, mode="measure"):
                 "polyline": False, "rectangle": False, "circle": False,
                 "circlemarker": False, "marker": False,
                 "polygon": {"allowIntersection": False,
-                            "shapeOptions": {"color": color, "weight": 4, "fillOpacity": 0.12}}
+                            "shapeOptions": {"color": color, "weight": 4, "fillOpacity": fill_opacity}}
             },
             edit_options={"edit": True, "remove": True}
         ).add_to(m)
@@ -153,6 +156,7 @@ pages = [
     "🛰️ วัดพื้นที่แปลงนา",
     "🔴 เส้นแดงอ้างอิง",
     "🧭 เปรียบเทียบรูปทรง",
+    "🎵 เครื่องเล่นเพลง",
     "📖 คู่มือการใช้งาน",
 ]
 page = st.radio("เมนูหลัก", pages, horizontal=True, label_visibility="collapsed")
@@ -160,7 +164,9 @@ page = st.radio("เมนูหลัก", pages, horizontal=True, label_visibi
 if page == "🛰️ วัดพื้นที่แปลงนา":
     st.subheader("วัดพื้นที่แปลงของเรา")
     st.markdown('<div class="small-note">แตะเครื่องมือรูปหลายเหลี่ยมบนแผนที่ แล้วแตะจุดรอบแปลงให้ครบ จากนั้นดับเบิลคลิกจุดสุดท้ายเพื่อปิดรูป</div>', unsafe_allow_html=True)
-    m = build_map(mode="measure")
+    opacity_pct = st.slider("ความโปร่งใสของพื้นที่ที่ระบายสี", 0, 100, 10, 5, help="ปรับให้เห็นคันนาและพื้นผิวดาวเทียมด้านล่างชัดขึ้น")
+    fill_opacity = opacity_pct / 100
+    m = build_map(mode="measure", fill_opacity=fill_opacity)
     result = st_folium(m, height=610, width=None, key="map_measure",
                        returned_objects=["all_drawings", "last_active_drawing"])
     drawings = result.get("all_drawings") or []
@@ -181,6 +187,25 @@ if page == "🛰️ วัดพื้นที่แปลงนา":
                 data=json.dumps(st.session_state.measured, ensure_ascii=False),
                 file_name="mon101_measured.geojson", mime="application/geo+json",
                 use_container_width=True)
+
+    st.markdown("### 💰 ประมาณค่าบริการแปลงนี้")
+    area_m2 = feature_area_m2(st.session_state.measured) if st.session_state.measured else 0.0
+    area_rai = area_m2 / 1600
+    st.caption(f"พื้นที่ที่ใช้คำนวณ: {area_rai:.4f} ไร่ ({rai_text(area_m2) if area_m2 else 'ยังไม่ได้วัดพื้นที่'})")
+    p1, p2 = st.columns(2)
+    with p1:
+        plow_rate = st.number_input("ค่าไถนา (บาท / ไร่)", min_value=0.0, value=250.0, step=10.0, key="plow_rate")
+    with p2:
+        till_rate = st.number_input("ค่าปั่นดิน (บาท / ไร่)", min_value=0.0, value=350.0, step=10.0, key="till_rate")
+    do_plow = st.checkbox("คิดค่าไถนา", value=True)
+    do_till = st.checkbox("คิดค่าปั่นดิน", value=True)
+    plow_total = area_rai * plow_rate if do_plow else 0.0
+    till_total = area_rai * till_rate if do_till else 0.0
+    totals = st.columns(3)
+    totals[0].metric("รวมค่าไถนา", f"{plow_total:,.2f} บาท")
+    totals[1].metric("รวมค่าปั่นดิน", f"{till_total:,.2f} บาท")
+    totals[2].metric("ยอดรวมทั้งหมด", f"{plow_total+till_total:,.2f} บาท")
+    st.caption("สามารถเปลี่ยนอัตราค่าบริการต่อไร่ได้เองตามราคาที่ตกลงกัน")
 
 elif page == "🔴 เส้นแดงอ้างอิง":
     st.subheader("สร้างเส้นแดงอ้างอิงจากภาพดาวเทียม")
@@ -231,6 +256,37 @@ elif page == "🧭 เปรียบเทียบรูปทรง":
             data=json.dumps(combined, ensure_ascii=False),
             file_name="mon101_compare.geojson", mime="application/geo+json")
 
+elif page == "🎵 เครื่องเล่นเพลง":
+    st.subheader("🎵 เครื่องเล่นเพลงจากโฟลเดอร์เดียวกับ Ta_app.py")
+    music_ext = {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac"}
+    songs = sorted([p for p in APP_DIR.iterdir() if p.is_file() and p.suffix.lower() in music_ext], key=lambda p: p.name.lower())
+    if not songs:
+        st.info("ยังไม่พบไฟล์เพลง ให้นำไฟล์เพลงมาใส่ไว้ในโฟลเดอร์เดียวกับ Ta_app.py แล้วรีเฟรชแอป")
+    else:
+        st.write(f"พบเพลง {len(songs)} เพลง")
+        selected = st.selectbox("เลือกเพลงเริ่มต้น", options=range(len(songs)), format_func=lambda i: songs[i].name)
+        playlist = []
+        total_bytes = 0
+        for song in songs:
+            raw = song.read_bytes()
+            total_bytes += len(raw)
+            mime = mimetypes.guess_type(song.name)[0] or "audio/mpeg"
+            playlist.append({"name": song.name, "src": "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")})
+        if total_bytes > 18 * 1024 * 1024:
+            st.warning("ไฟล์เพลงรวมมีขนาดใหญ่ อาจทำให้หน้าเพลงโหลดช้า แนะนำให้ลดขนาดไฟล์หรือแบ่งเพลงเป็นชุด")
+        payload = json.dumps(playlist, ensure_ascii=False).replace("</", "<\\/")
+        html = r'''<!doctype html><html><head><meta charset="utf-8"><style>
+        body{margin:0;background:#0b1725;color:#eaf6ff;font-family:Arial,sans-serif}.box{padding:15px;border:1px solid #29445e;border-radius:14px;background:linear-gradient(135deg,#13283d,#09111d)}
+        .title{font-size:18px;font-weight:bold;margin-bottom:12px}.now{margin:10px 0;color:#7deaff;overflow-wrap:anywhere}audio{width:100%}button,select{background:#17334b;color:#fff;border:1px solid #3c6687;border-radius:8px;padding:8px 12px;margin:5px 4px 5px 0}.hint{color:#9db4c9;font-size:12px}
+        </style></head><body><div class="box"><div class="title">MON101 • CONTINUOUS MUSIC PLAYER</div><div id="now" class="now">เตรียมรายการเพลง...</div><audio id="audio" controls preload="metadata"></audio><br><button id="prev">⏮ ก่อนหน้า</button><button id="play">▶ เล่น</button><button id="next">ถัดไป ⏭</button><label><input type="checkbox" id="loop"> วนซ้ำทั้งรายการ</label><select id="list"></select><div class="hint">เพลงถัดไปจะเล่นอัตโนมัติเมื่อเพลงจบ • มือถืออาจต้องกดเล่นครั้งแรก</div></div>
+        <script>const songs=__PLAYLIST__;let idx=__START__;const audio=document.getElementById('audio'),now=document.getElementById('now'),list=document.getElementById('list');songs.forEach((s,i)=>{let o=document.createElement('option');o.value=i;o.textContent=(i+1)+'. '+s.name;list.appendChild(o)});
+        function load(i,autoplay){idx=(i+songs.length)%songs.length;audio.src=songs[idx].src;now.textContent='กำลังเลือก: '+songs[idx].name;list.value=idx;if(autoplay){audio.play().catch(()=>{now.textContent='พร้อมเล่น: '+songs[idx].name+' — กดเล่นอีกครั้ง'})}}
+        audio.addEventListener('ended',()=>{if(idx===songs.length-1&&!document.getElementById('loop').checked){now.textContent='เล่นครบทุกเพลงแล้ว';return}load(idx+1,true)});
+        document.getElementById('prev').onclick=()=>load(idx-1,true);document.getElementById('next').onclick=()=>load(idx+1,true);document.getElementById('play').onclick=()=>audio.play();list.onchange=()=>load(Number(list.value),true);load(idx,false);</script></body></html>'''
+        html = html.replace("__PLAYLIST__", payload).replace("__START__", str(selected))
+        components.html(html, height=250, scrolling=False)
+        st.caption("เบราว์เซอร์มือถืออาจบล็อกการเล่นอัตโนมัติครั้งแรก ต้องแตะเล่นหนึ่งครั้งก่อน เพลงถัดไปจึงจะเล่นต่อเอง")
+
 else:
     st.subheader("คู่มือการใช้งาน")
     st.markdown("""
@@ -248,6 +304,13 @@ else:
     **3. เปรียบเทียบ**
     - เปิดหน้าเปรียบเทียบเพื่อดูเส้นแดงและเส้นฟ้าซ้อนกัน
     - ควรวาดทั้งสองชุดบนตำแหน่งเดียวกัน
+
+    **4. เครื่องเล่นเพลง**
+    - ใส่ไฟล์เพลงไว้โฟลเดอร์เดียวกับ Ta_app.py รองรับ MP3, WAV, OGG, M4A, AAC และ FLAC
+    - กดเล่นครั้งแรก แล้วเพลงถัดไปจะเล่นต่ออัตโนมัติเมื่อเพลงจบ
+
+    **5. คำนวณค่าบริการ**
+    - ใส่ค่าไถนาและค่าปั่นดินเป็นบาทต่อไร่ได้เอง ระบบคูณพื้นที่และรวมยอดให้
 
     **ข้อจำกัดสำคัญ**
     - แอปนี้ไม่มีฐานข้อมูลแนวเขตที่ดิน และไม่ยืนยันเจ้าของหรือเลขโฉนด
